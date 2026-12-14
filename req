@@ -1,0 +1,8 @@
+requests
+pytest
+pip install -r requirements.txt
+python app.py fetch
+python app.py list --done
+python app.py list --pending
+python app.py search autem
+python app.py stats
