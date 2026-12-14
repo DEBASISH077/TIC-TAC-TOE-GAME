@@ -1,0 +1,89 @@
+from unittest.mock import MagicMock, patch
+
+import pytest
+import requests
+
+from app import Todo, TodoDatabase, fetch_todos, format_table
+
+
+@pytest.fixture
+def db():
+    database = TodoDatabase(":memory:")
+    yield database
+    database.close()
+
+
+@pytest.fixture
+def sample_todos():
+    return [
+        Todo(id=1, user_id=1, title="Buy groceries", completed=False),
+        Todo(id=2, user_id=1, title="Write pytest tests", completed=True),
+        Todo(id=3, user_id=2, title="Read Python docs", completed=False),
+    ]
+
+
+def test_fetch_todos_success():
+    mock_response = MagicMock()
+    mock_response.json.return_value = [
+        {"id": 1, "userId": 1, "title": "Test task", "completed": True},
+        {"id": 2, "userId": 1, "title": "Another task", "completed": False},
+    ]
+
+    with patch("app.requests.get", return_value=mock_response) as mock_get:
+        todos = fetch_todos()
+
+    mock_get.assert_called_once()
+    assert len(todos) == 2
+    assert todos[0] == Todo(id=1, user_id=1, title="Test task", completed=True)
+
+
+def test_fetch_todos_timeout():
+    with patch("app.requests.get", side_effect=requests.exceptions.Timeout):
+        with pytest.raises(RuntimeError, match="timed out"):
+            fetch_todos(timeout=2.0)
+
+
+def test_fetch_todos_http_error():
+    mock_response = MagicMock()
+    mock_response.raise_for_status.side_effect = requests.exceptions.HTTPError("500")
+
+    with patch("app.requests.get", return_value=mock_response):
+        with pytest.raises(RuntimeError, match="Failed to fetch"):
+            fetch_todos()
+
+
+def test_save_todos_skips_duplicates(db, sample_todos):
+    first_insert = db.save_todos(sample_todos)
+    second_insert = db.save_todos(sample_todos)
+
+    assert first_insert == 3
+    assert second_insert == 0
+    assert len(db.list_todos()) == 3
+
+
+def test_list_todos_done_and_pending(db, sample_todos):
+    db.save_todos(sample_todos)
+
+    done = db.list_todos(completed=True)
+    pending = db.list_todos(completed=False)
+
+    assert [t.id for t in done] == [2]
+    assert [t.id for t in pending] == [1, 3]
+
+
+def test_search_todos_case_insensitive(db, sample_todos):
+    db.save_todos(sample_todos)
+
+    results = db.search_todos("PYTHON")
+    assert len(results) == 1
+    assert results[0].id == 3
+
+
+def test_get_stats(db, sample_todos):
+    db.save_todos(sample_todos)
+
+    assert db.get_stats() == {"done": 1, "pending": 2, "total": 3}
+
+
+def test_format_table_empty():
+    assert format_table([]) == "No matching todos found."
